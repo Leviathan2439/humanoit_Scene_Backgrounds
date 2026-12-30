@@ -259,3 +259,7 @@ Open **Settings** from the project bar or press <kbd>Ctrl</kbd> + <kbd>,</kbd> (
 - **This computer** holds Companion packages and provider settings. Optional Google and Tripo jobs send selected inputs to those services and can incur charges. Disabling an integration leaves the key stored and does not cancel submitted jobs.
 
 For more, see [voice, portrait hair and solver setup](companion.md#optional-models-and-solvers), [portrait hair usage limits](../public/licenses/SAFE-Hair.txt) and [connecting an MCP assistant](browser-and-mcp.md#try-it-locally).
+
+## Scene backgrounds
+
+Import local photographs or HDR/EXR panoramas, adjust lighting and camera calibration, and save portable HDR scene defaults. See [Scene backgrounds](scene-backgrounds.md).

@@ -1,6 +1,31 @@
 import {unzipSync} from 'fflate'
+import {backgroundLimit,backgroundSlot,backgroundKind,checkedBackgroundAsset} from '../studio/background-settings.js'
 
 const limit=256e6
+export const projectArchiveLimit=limit+backgroundLimit
+// The added allowance is exclusively for one declared, validated panorama.
+// Inspect the bounded manifest before inflating other ZIP members.
+export function projectArchiveBudget(bytes){
+  if(bytes.byteLength>projectArchiveLimit)throw Error('The project exceeds the supported archive size.')
+  const manifest=unzipSync(bytes,{filter:f=>f.name==='project.json'&&f.originalSize<=2700000})['project.json']
+  if(!manifest)throw Error('The ZIP has no valid Humanoit project manifest.')
+  const doc=JSON.parse(new TextDecoder().decode(manifest))
+  const scene=doc.attachments?.[backgroundSlot]
+  const asset=scene&&checkedBackgroundAsset(scene)
+  const panorama=asset&&backgroundKind(asset.format)==='panorama'?asset:null
+  if(bytes.byteLength>limit+(panorama?.size??0))throw Error('The project exceeds its archive budget.')
+  let total=0,seenPanorama=false
+  return ({name,originalSize})=>{
+    if(panorama&&name==='assets/'+panorama.id){
+      if(originalSize!==panorama.size)throw Error('The panorama attachment size does not match its manifest.')
+      if(seenPanorama)throw Error('Duplicate panorama attachment.')
+      seenPanorama=true
+      return
+    }
+    total+=originalSize
+    if(total>350e6)throw Error('This archive exceeds the local project budget.')
+  }
+}
 const extensions=/\.(humanoit|ultrahuman|forma)$/i
 const problem=(status,message)=>Object.assign(Error(message),{status})
 const conflict=()=>problem(409,'The project changed on disk. Reopen it or save a copy with a different name.')
@@ -32,11 +57,11 @@ function thumbnail(bytes){
 async function validate(bytes,digest){
   try{
     const limits={'project.json':2.7e6,'faces.json':48e6,'wardrobe.json':32e6,'lips.json':25e6,'thumbnail.jpg':512000}
-    let total=0
+    const budget=projectArchiveBudget(bytes)
     const seen=new Set()
     const files=unzipSync(bytes,{filter:({name,originalSize})=>{
-      total+=originalSize
-      if(seen.has(name)||seen.size>=256||total>350e6)throw Error()
+      budget({name,originalSize})
+      if(seen.has(name)||seen.size>=256)throw Error()
       seen.add(name)
       if(Object.hasOwn(limits,name)){
         if(originalSize>limits[name])throw Error()

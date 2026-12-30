@@ -1,3 +1,5 @@
+import {reflectionStatusLabel} from './reflection-status.js'
+import {sceneSpan,sceneTimingFailure} from '../studio/scene-timing.js'
 import {groomMismatch,recordGroomEdit} from '../portrait/fiber-recipe.js'
 import {moduleFailure} from '../platform/module-errors.js'
 import {prepareAtlas} from '../head/tissue/atlas/index.js'
@@ -147,12 +149,12 @@ const ctx={
     const state=pose?{...ctx.s,head:{...ctx.s.head,expression:pose,rawExpression:{}}}:ctx.s
     const dragging=bodyEditing&&!ctx.motion.active&&!ctx.motion.dynamic
     const sample=dragging&&ctx.bodyPreview.fit?.sample
-    const m=ctx.fitIdentity(follow,sample?{...state,targets:sample.targets}:state,{
+    const m=sceneSpan('Character identity fit',()=>ctx.fitIdentity(follow,sample?{...state,targets:sample.targets}:state,{
       inspectTeeth:ctx.showDental()&&!pose,
       measurementPreview:dragging?ctx.bodyPreview.fit:undefined,
       posePreview:dragging?ctx.bodyPreview.pose:undefined,
       blendPreview:dragging?blendPreview:undefined
-    })
+    }))
     ctx.drawnDentalPose=pose
     ctx.model=m
     if(ranges)ctx.cachedBounds=ctx.tab==='Body'&&ctx.sub==='Blend'?null:ctx.rangeTable()
@@ -169,7 +171,7 @@ const ctx={
       ctx.clothing.previewSurface(ctx.bodyPreview)
     }
     const simulate=!dragging&&(ctx.dynamics.active()||preview.clothing!==false&&ctx.dynamics.hasGarments())
-    const shown=simulate&&!ctx.motion.active?ctx.dynamics.update(m,0,true):m
+    const shown=simulate&&!ctx.motion.active?sceneSpan('Cloth/dynamics update',()=>ctx.dynamics.update(m,0,true)):m
     if(!ctx.footLift.active||!dragging)ctx.stage.update(shown,preview,fit)
     if(ctx.footLift.active)ctx.footLift.update(shown,dragging)
     ctx.motion?.refresh()
@@ -205,7 +207,7 @@ const ctx={
   edit(write,phase='commit',options={}){
     if(ctx.loading)return
     const first=!ctx.pending
-    if(first)ctx.pending=ctx.checkpoint()
+    if(first)ctx.pending=sceneSpan('Undo checkpoint',()=>ctx.checkpoint())
     const end=phase!=='drag',{panel,measure,resetFit,scene=true,range,fit}=options
     try{
       const goal=ctx.gazeGoal
@@ -278,7 +280,7 @@ const ctx={
       const adjust=end&&(range||measure||ctx.rebounds)
       if(scene&&end&&pose&&ctx.supports?.size)applySupports(ctx)
       if(scene&&end&&ctx.gazeGoal&&(pose||ctx.tab==='Body'||ctx.s.pose!==ctx.pending.s.pose))aimAtTarget(ctx)
-      if(scene)ctx.draw(!!fit,measure&&!resetFit,adjust,bodyEditing,options.blendPreview)
+      if(scene)sceneSpan('Editor character draw',()=>ctx.draw(!!fit,measure&&!resetFit,adjust,bodyEditing,options.blendPreview))
       else if(adjust)ctx.cachedBounds=ctx.rangeTable()
       // A slider release is another solve. Preserve its result even after
       // the last pin disappears so undo, reload and rigging see the same body.
@@ -287,18 +289,19 @@ const ctx={
       }
       if(end){
         ctx.rebounds=false
-        const before=ctx.pending.s,after=ctx.frozen()
+        const before=ctx.pending.s,after=sceneSpan('Freeze editor state',()=>ctx.frozen())
         if(after!==before&&!sameValue(before,after))ctx.remember(ctx.pending)
         ctx.pending=null
-        if(panel)ctx.panel(true)
+        if(panel)sceneSpan('Rebuild editor panel',()=>ctx.panel(true))
       }
       // Stage render already repaints guides and camera controls. Between
       // the first input and release only the bound fields have changed.
       if(bodyEditing&&!first)ctx.refresh()
-      else ctx.repaint()
+      else sceneSpan('Repaint editor UI',()=>ctx.repaint())
     }catch(err){ctx.abortEdit(err)}
   },
   abortEdit(err){
+    sceneTimingFailure('Editor edit aborted')
     ctx.bodyPreview=null;ctx.measurements.cancel()
     const snapshot=ctx.pending;ctx.pending=null
     if(snapshot){ctx.s=clone(snapshot.s);ctx.draw(false,false,true);ctx.panel(true);ctx.repaint()}
@@ -352,7 +355,12 @@ const ctx={
       ctx.joint=ctx.boneEnd=null
       ctx.eyes.set('off')
       ctx.view?.dispose();ctx.guides?.dispose();ctx.stage?.dispose()
-      ctx.stage=await createStage(ctx.dom.host,ctx.runtime.root,{panOnDrag:true,safeGraphics,onGraphics})
+      ctx.stage=await createStage(ctx.dom.host,ctx.runtime.root,{panOnDrag:true,safeGraphics,onGraphics,onReflectionStatus:status=>{
+        const badge=ctx.dom.reflections,text=reflectionStatusLabel(status)
+        if(badge.textContent!==text)badge.textContent=text
+        badge.hidden=!text
+        badge.dataset.state=status.state
+      }})
       ctx.dom.diagnostics.attach()
       ctx.dom.references.attach()
       ctx.view=cameraTools(ctx.stage,ctx.dom.host)

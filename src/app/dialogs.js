@@ -3,6 +3,7 @@ import {showAbout} from './about.js'
 import {settingsDialog} from './settings/dialog.js'
 import {legacyDraft,assemblyIncludesProject,projectTypes} from './storage.js'
 import {applyStyle,readHairFile} from '../hair-studio/library.js'
+import {projectArchiveLimit,valid as validProjectFilename} from '../platform/project-file.js'
 import {hairstyleLimit} from '../platform/hairstyles.js'
 import {isRigged} from '../rig/schema.js'
 import {$,all,div,h,span,attr,icon,button,tool,select,info,titleRow,download,slug,readFile} from './ui.js'
@@ -89,7 +90,7 @@ export function bindDialogs(ctx){
       return applyStyle(ctx,{load:()=>readHairFile(file)})
     }
     if(/\.glb$/i.test(file.name)&&file.size>128e6&&ctx.s.engine==='epic')return ctx.customMesh(file)
-    if(file.size>256e6)return ctx.notify('Choose a file under 256 MB',true)
+    if(file.size>(validProjectFilename(file.name)?projectArchiveLimit:256e6))return ctx.notify('The file exceeds its supported size.',true)
     if(/\.obj$/i.test(file.name)){
       if(!profileOnly)return ctx.conformMesh(file)
       const record=templateFittingRecord(ctx.runtime.root)

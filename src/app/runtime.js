@@ -16,6 +16,7 @@ import {loadEpicPresets} from '../presets/epic.js'
 import {athleticKey,loadAthleticBody} from '../epic/definition.js'
 import {textureSlots} from '../studio/overrides.js'
 import {normalizeProject,getAsset,saveAsset,labelOf,nativeProject} from './storage.js'
+import {restoreBackground} from './background-library.js'
 import {comparisonLook,keepFrame} from '../studio/stage.js'
 
 const clone=structuredClone
@@ -270,6 +271,7 @@ export function bindRuntime(ctx){
     return ctx.body.native.ranges({...ctx.s.ranges,scale:ctx.activeFile.scale||1,height:(ctx.model.creatorValues||ctx.model.values)[0],target:ctx.s.targets[0]})
   }
   ctx.restoreAssets=async()=>{
+    await restoreBackground(ctx)
     await ctx.stage.figure.surface.overrides.restore(ctx.s.attachments,getAsset,ctx.stage.renderer.capabilities.maxTextureSize)
     const hair=ctx.stage.figure.studio,item=ctx.s.attachments.groom
     if(hair&&hair.assetId!==item?.id)hair.attach(item?.id,item?await getAsset(item.id):null)

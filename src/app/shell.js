@@ -99,8 +99,9 @@ export function shell(ctx){
   const quick=div('quick-pose')
   const status=div('stage-status')
   const toast=attr(div('toast'),{role:'status','aria-live':'polite'})
-  const busy=div('busy');busy.hidden=true
-  const viewport=div('viewport',host,gizmo.root,comparison,quick,status,diagnostics.panel,toast,busy)
+  const busy=attr(div('busy'),{role:'status','aria-live':'polite'});busy.hidden=true
+  const reflections=attr(div('reflection-status'),{role:'status','aria-live':'polite'});reflections.hidden=true
+  const viewport=div('viewport',host,gizmo.root,comparison,quick,status,diagnostics.panel,toast,busy,reflections)
   stage.append(top,viewport)
   const preview=previewToolbar(ctx,stage,viewport,host,rack)
   const {finder,references,bar}=preview
@@ -290,5 +291,5 @@ export function shell(ctx){
     preview.update()
     pressed(fullscreen,root.classList.contains('maximized'))
   }
-  return {root,preview,diagnostics,finder,references,stage,host,layout,nav,editor,gallery,showTool,bar,header,toast,busy,tabsUI,panel,library,update,updateView}
+  return {root,preview,diagnostics,finder,references,stage,host,layout,nav,editor,gallery,showTool,bar,header,toast,busy,reflections,tabsUI,panel,library,update,updateView}
 }

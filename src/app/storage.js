@@ -45,6 +45,7 @@ import {checkedMaterialSet,materialFiles} from '../studio/material-slots.js'
 import {textureSlots,legacyTextureSlots} from '../studio/overrides.js'
 import {verifiedQuality} from '../studio/quality.js'
 import {normalizeCloseLights} from '../studio/close-light.js'
+import {backgroundSlot,checkedBackgroundAsset,checkedBackground,lightingResolution} from '../studio/background-settings.js'
 import {readViewpoint} from '../studio/view.js'
 import {validateGroom,retiredCut} from '../hair-studio/curves.js'
 import {project,names,faceSettings,lookFor,presetsFor} from './models.js'
@@ -57,6 +58,7 @@ import {validateSections} from '../survey/sections.js'
 import {mergeSections} from './section-editor.js'
 import {clamp,slug} from './ui.js'
 import {unzipSync,zipSync,strToU8,strFromU8} from 'fflate'
+import {projectArchiveLimit,projectArchiveBudget} from '../platform/project-file.js'
 
 const current='forma.current.v4'
 const json=key=>{try{return JSON.parse(localStorage.getItem(key))}catch{return null}}
@@ -138,7 +140,15 @@ export function normalizeProject(input,library){
     ordinary.head={...ordinary.head}
     delete ordinary.head.partOffsets
   }
+  // The bounded attachment size can exceed the ordinary numeric limit.
+  // Validate only this exact slot, rather than broadening safe() globally.
+  const background=ordinary.attachments?.[backgroundSlot]
+  if(background!==undefined){
+    ordinary.attachments={...ordinary.attachments}
+    delete ordinary.attachments[backgroundSlot]
+  }
   const source=safe(ordinary)
+  if(background!==undefined)source.attachments[backgroundSlot]=checkedBackgroundAsset(background)
   if(offsets!==undefined)source.head.partOffsets={...offsets}
   if(plain(source.look))Object.assign(source.look,maps)
   const key=engine==='epic'&&source.version===3&&source.preset==='petite'?'asian':source.preset||'neutral'
@@ -332,7 +342,9 @@ export function normalizeProject(input,library){
   if(typeof s.name!=='string')s.name=base.name
   s.name=s.name.trim().slice(0,80)||base.name
   if(!Object.hasOwn(engine==='momentum'?momentumPoses:poses,s.pose))s.pose=base.pose
-  if(!['nocturne','sand','daylight','graphite','softbox'].includes(s.look.light))s.look.light='nocturne'
+  if(!['nocturne','sand','daylight','graphite','softbox','none'].includes(s.look.light))s.look.light='nocturne'
+  if(!['nocturne','sand','daylight','graphite','softbox'].includes(s.look.sceneRigPreset))delete s.look.sceneRigPreset
+  if(s.look.environmentResolution!==undefined)s.look.environmentResolution=lightingResolution(s.look.environmentResolution)
   checkPipelines(s.look)
   for(const key of ['animeFace','drawingFit','calibrateDrawings','sideArmPose']){
     if(typeof s.look[key]!=='boolean')delete s.look[key]
@@ -364,13 +376,17 @@ export function normalizeProject(input,library){
   if('globalScale' in source)s.globalScale=globalScale(source)
   s.bodyDelta=clamp(Number.isFinite(s.bodyDelta)?s.bodyDelta:1,0,1)
   s.amount=clamp(Number.isFinite(+s.amount)?+s.amount:100,0,100)
-  const slots=['outer','head','bottom','body','face','groom',...textureSlots,...posedSlots,...legacyTextureSlots,...materialFiles,...referenceSlots,...rigSlots]
+  const slots=['outer','head','bottom','body','face','groom',backgroundSlot,...textureSlots,...posedSlots,...legacyTextureSlots,...materialFiles,...referenceSlots,...rigSlots]
   for(const [slot,x] of Object.entries(s.attachments)){
     if(!plain(x)||typeof x.id!=='string'||!/^[0-9a-f]{64}$/.test(x.id))throw Error('Invalid attachment reference')
     if(voiceSlot(slot))checkVoice(slot,x)
     else if(performanceSlot(slot))checkPerformance(slot,x)
     else if(!slots.includes(slot))throw Error('Invalid attachment reference')
   }
+  if(s.attachments[backgroundSlot])s.attachments[backgroundSlot]=checkedBackgroundAsset(s.attachments[backgroundSlot])
+  const sceneBackground=checkedBackground(s.look.sceneBackground,s.attachments[backgroundSlot],{stored:true})
+  if(sceneBackground)s.look.sceneBackground=sceneBackground
+  else delete s.look.sceneBackground
   validatePoseCharts(s.attachments)
   validateRig(s)
   for(const slot of referenceSlots)if(s.attachments[slot])validateReference(s.attachments[slot],slot)
@@ -644,7 +660,10 @@ export async function assemblyProjectFiles(s,read=getAsset){
 
 export async function bundle(s,thumbnail){
   const files=await projectFiles(s)
-  for(const item of Object.values(s.attachments||{}))files['assets/'+item.id]=new Uint8Array(await getAsset(item.id))
+  for(const item of Object.values(s.attachments||{})){
+    const data=await getAsset(item.id)
+    files['assets/'+item.id]=data instanceof Uint8Array?data:new Uint8Array(data)
+  }
   if(thumbnail)files['thumbnail.jpg']=Uint8Array.from(atob(thumbnail.split(',')[1]),c=>c.charCodeAt(0))
   // Transfer the freshly serialized files and IndexedDB asset copies, but
   // leave any shared migration record buffers on the main thread.
@@ -677,14 +696,14 @@ async function prepareOlderProject(state,files,changed){
 }
 
 export async function readProject(bytes,library,{referencesOnly=false,faceOnly=false}={}){
-  if(bytes.byteLength>256e6)throw Error('The project is too large to load in this browser')
+  if(bytes.byteLength>projectArchiveLimit)throw Error('The project is too large to load in this browser')
   if(bytes[0]===80&&bytes[1]===75){
-    let total=0
+    const budget=projectArchiveBudget(bytes)
     const files=unzipSync(bytes,{filter:f=>{
       if(f.name!=='project.json'&&(faceOnly||!['faces.json','lips.json','wardrobe.json'].includes(f.name)&&!/^assets\/[a-f0-9]{64}$/.test(f.name)))return false
-      total+=f.originalSize
+      budget(f)
       if(f.name==='lips.json'&&f.originalSize>lipLibraryBudget)throw Error('The lip preset library exceeds the project budget.')
-      if(total>350e6||f.name==='faces.json'&&f.originalSize>48e6||f.name==='wardrobe.json'&&f.originalSize>wardrobeBudget||f.name==='project.json'&&f.originalSize>projectBudget+lipBudget)throw Error('This archive exceeds the local project budget')
+      if(f.name==='faces.json'&&f.originalSize>48e6||f.name==='wardrobe.json'&&f.originalSize>wardrobeBudget||f.name==='project.json'&&f.originalSize>projectBudget+lipBudget)throw Error('This archive exceeds the local project budget')
       return true
     }})
     if(!files['project.json'])throw Error('The ZIP has no Humanoit project')
